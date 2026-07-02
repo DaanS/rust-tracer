@@ -1,3 +1,5 @@
+use std::default;
+
 use crate::{config::{Float, PI}, random::random_in_range};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -8,8 +10,8 @@ pub struct Interval {
 
 impl From<(Float, Float)> for Interval {
     fn from((min, max): (Float, Float)) -> Self {
-        assert!(min <= max, "Interval min must be less than or equal to max");
-        assert!(!min.is_nan() && !max.is_nan(), "Interval values must not be NaN");
+        //assert!(min <= max, "Interval min must be less than or equal to max");
+        debug_assert!(!min.is_nan() && !max.is_nan(), "Interval values must not be NaN");
         Self { min, max }
     }
 }
@@ -19,6 +21,13 @@ impl Interval {
         Self {
             min: a.min.min(b.min),
             max: a.max.max(b.max),
+        }
+    }
+
+    pub fn extended_to(self, value: Float) -> Self {
+        Self {
+            min: self.min.min(value),
+            max: self.max.max(value),
         }
     }
 
@@ -48,6 +57,26 @@ pub fn radians(degrees: Float) -> Float {
 
 pub fn is_power_of_2(n: usize) -> bool {
     (n > 0) && ((n & (n - 1)) == 0)
+}
+
+#[test]
+fn test_interval() {
+    let i = Interval::from((1., 2.));
+    assert_eq!(i.min, 1.);
+    assert_eq!(i.max, 2.);
+    assert_eq!(i.length(), 1.);
+    assert!(i.contains(1.5));
+    assert!(!i.contains(0.5));
+    assert!(!i.contains(-1.5));
+    assert_eq!(Interval::extended_to(i, 3.), Interval::from((1., 3.)));
+
+    let def = Interval::from((Float::MAX, Float::MIN));
+    assert_eq!(def.min, Float::MAX);
+    assert_eq!(def.max, Float::MIN);
+    assert!(!def.contains(0.));
+    assert!(def.length() < 0.);
+    assert_eq!(Interval::enclosing(i, def), i);
+    assert_eq!(Interval::extended_to(def, 3.), Interval::from((3., 3.)));
 }
 
 #[test]

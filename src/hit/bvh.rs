@@ -1,6 +1,6 @@
 use std::{fmt::Debug, mem::take};
 
-use crate::{config::Float, hit::{Bound, Hit, HitRecord, aabb::AABB, sphere::Sphere}, ray::Ray};
+use crate::{config::Float, hit::{Bound, Hit, HitRecord, aabb::AABB, sphere::Sphere}, ray::Ray, util::Interval, vec3::Point};
 
 
 pub trait AxisAlignedBound: Hit + Bound<HitType = AABB> {}
@@ -12,7 +12,7 @@ impl Bound for &mut [Box<dyn AxisAlignedBound + Send + Sync>] {
     // TODO cache this probably (LazyCell or OnceCell maybe?)
     fn bound(&self) -> AABB {
         self.iter().fold(
-            AABB::new((0., 0.).into(), (0., 0.).into(), (0., 0.).into()),
+            AABB::default(),
             |aabb, s| AABB::enclosing(aabb, s.bound())
         )
     }
@@ -30,39 +30,159 @@ pub struct Bvh {
     pub right: Box<dyn AxisAlignedBound + Send + Sync>,
 }
 
+struct BvhBuildNode {
+    pub center: Point,
+    pub object: Box<dyn AxisAlignedBound + Send + Sync>,
+}
+
+#[derive(Clone, Copy, Default, Debug)]
+struct BvhSahBin {
+    pub aabb: AABB,
+    pub count: usize,
+}
+
+fn bucket_of(center: Float, interval: Interval, bucket_count: usize) -> usize {
+    let bucket_index = ((center - interval.min) / interval.length() * bucket_count as Float).floor() as usize;
+    bucket_index.min(bucket_count - 1)
+}
+
+fn partition_in_place<T, F>(slice: &mut [T], mut pred: F) -> usize
+where F: FnMut(&T) -> bool {
+    debug_assert!(slice.len() > 0, "Cannot partition an empty slice");
+
+    let mut front_idx = 0;
+    let mut back_idx = slice.len() - 1;
+    while front_idx < back_idx {
+        // find the first false element
+        while front_idx < back_idx && pred(&slice[front_idx]) {
+            front_idx += 1;
+        }
+
+        // find the last true element
+        while front_idx < back_idx && !pred(&slice[back_idx]) {
+            back_idx -= 1;
+        }
+
+        if front_idx < back_idx {
+            slice.swap(front_idx, back_idx);
+            front_idx += 1;
+            back_idx -= 1;
+        }
+    }
+    front_idx + if front_idx < slice.len() && pred(&slice[front_idx]) { 1 } else { 0 }
+}
+
 impl Bvh {
     pub fn new(left: Box<dyn AxisAlignedBound + Send + Sync>, right: Box<dyn AxisAlignedBound + Send + Sync>) -> Self {
         let aabb = AABB::enclosing(left.bound(), right.bound());
         Bvh { aabb, left, right }
     }
 
-    pub fn from_slice(objects: &mut [Box<dyn AxisAlignedBound + Send + Sync>]) -> Self {
-        match objects.len() {
+    fn binned_sah(build_nodes: &[BvhBuildNode], center_aabb: AABB, axis: usize, bucket_count: usize) -> (usize, Float) {
+        let mut buckets = vec![BvhSahBin::default(); bucket_count];
+
+        for node in build_nodes {
+            let bucket_index = bucket_of(node.center[axis], center_aabb[axis], bucket_count);
+            buckets[bucket_index].aabb = AABB::enclosing(buckets[bucket_index].aabb, node.object.bound());
+            buckets[bucket_index].count += 1;
+        }
+
+        let split_count = bucket_count - 1;
+        let mut costs = vec![0.; split_count];
+
+        let mut left_count = 0;
+        let mut left_aabb = AABB::default();
+        for i in 0..split_count {
+            left_count += buckets[i].count;
+            left_aabb = AABB::enclosing(left_aabb, buckets[i].aabb);
+            costs[i] = left_count as Float * left_aabb.surface_area();
+        }
+
+        let mut right_count = 0;
+        let mut right_aabb = AABB::default();
+        for i in (0..split_count).rev() {
+            right_count += buckets[i + 1].count;
+            right_aabb = AABB::enclosing(right_aabb, buckets[i + 1].aabb);
+            costs[i] += right_count as Float * right_aabb.surface_area();
+        }
+
+        costs.iter().enumerate().fold((0, Float::MAX), |(min_idx, min_cost), (idx, &cost)| {
+            if cost < min_cost {
+                (idx, cost)
+            } else {
+                (min_idx, min_cost)
+            }
+        })
+    }
+
+    fn build_from_slice(nodes: &mut [BvhBuildNode]) -> Self {
+        match nodes.len() {
             0 => panic!("Cannot create BVH from an empty slice"),
             1 => panic!("It makes no sense to create a BVH from a single object"),
-            2 => { Bvh::new(take(&mut objects[0]), take(&mut objects[1])) },
+            2 => { Bvh::new(take(&mut nodes[0].object), take(&mut nodes[1].object)) },
             _ => {
-                let aabb = objects.bound();
+                let aabb = nodes.iter().fold(
+                    AABB::default(),
+                    |aabb, node| AABB::enclosing(aabb, node.object.bound())
+                );
 
-                objects.sort_by(|a, b| {
-                    let axis = aabb.longest_axis();
-                    // XXX without the 'as AABB' rust-analyzer seems to think min is a function
-                    (a.bound() as AABB)[axis].min.partial_cmp(&(b.bound() as AABB)[axis].min).unwrap()
+                let center_aabb = nodes.iter().fold(
+                    AABB::default(),
+                    |aabb, node| AABB::extended_to(aabb, node.center)
+                );
+
+                let bucket_count = 8;
+                let mut best_axis = center_aabb.longest_axis();
+                let mut best_split_bucket_idx = 0;
+                let mut best_cost = Float::MAX;
+                for axis in 0..3 {
+                    let (split_bucket_idx, cost) = Self::binned_sah(nodes, center_aabb, axis, bucket_count);
+                    if cost < best_cost {
+                        best_axis = axis;
+                        best_split_bucket_idx = split_bucket_idx;
+                        best_cost = cost;
+                    }
+                }
+
+                // TODO compare cost to creating a leaf node
+                // TODO do we even support leaf nodes with multiple primitives?
+
+                let mut split_idx = partition_in_place(nodes, |node| {
+                    bucket_of(node.center[best_axis], center_aabb[best_axis], bucket_count) <= best_split_bucket_idx
                 });
 
-                let (left_objects, right_objects) = objects.split_at_mut(objects.len() / 2);
-                assert!(left_objects.len() <= right_objects.len(), "Left side of BVH must not be greater than right side");
+                if split_idx == 0 || split_idx == nodes.len() {
+                    // all objects ended up in the same bucket, so just split in half
+                    nodes.sort_by(|a, b| a.center[best_axis].partial_cmp(&b.center[best_axis]).unwrap());
+                    split_idx = nodes.len() / 2;
+                }
+
+                let (left_objects, right_objects) = nodes.split_at_mut(split_idx);
                 Bvh {
                     aabb,
                     left: if left_objects.len() == 1 {
-                        take(&mut left_objects[0])
+                        take(&mut left_objects[0].object)
                     } else {
-                        Box::new(Bvh::from_slice(left_objects))
+                        Box::new(Bvh::build_from_slice(left_objects))
                     },
-                    right: Box::new(Bvh::from_slice(right_objects))
+                    right: if right_objects.len() == 1 {
+                        take(&mut right_objects[0].object)
+                    } else {
+                        Box::new(Bvh::build_from_slice(right_objects))
+                    }
                 }
             }
         }
+    }
+
+    pub fn from_slice(objects: &mut [Box<dyn AxisAlignedBound + Send + Sync>]) -> Self {
+        let mut build_nodes = objects.iter_mut().map(|obj| {
+            BvhBuildNode {
+                center: obj.bound().center(),
+                object: take(obj),
+            }
+        }).collect::<Vec<_>>();
+        Self::build_from_slice(&mut build_nodes)
     }
 }
 
@@ -110,18 +230,31 @@ impl Debug for Bvh {
 use crate::{hit::sphere::sphere, material::simple::Material};
 
 #[test]
-fn test_aabb() {
-    let a = vec3!(0, 0, 0);
-    let b = vec3!(1, 1, 1);
-    let aabb = AABB::from_points(a, b);
+fn test_partition_in_place() {
+    let mut v = vec![3, 1, 2, 4, 5];
+    let idx = partition_in_place(&mut v, |&x| x < 3);
+    assert_eq!(idx, 2);
+    assert!(v[..idx].iter().all(|&x| x < 3));
+    assert!(v[idx..].iter().all(|&x| x >= 3));
+    assert_eq!(v, vec![2, 1, 3, 4, 5]);
 
-    assert!(aabb.intersects(ray!((0.5, 0.5, -0.5) -> (0, 0, 1)), 0., Float::MAX));
-    assert!(!aabb.intersects(ray!((1.5, 1.5, -0.5) -> (0, 0, 1)), 0., Float::MAX));
+    let mut v = vec![2, 1, 3];
+    let idx = partition_in_place(&mut v, |&x| x < 3);
+    assert_eq!(idx, 2);
+    assert_eq!(v, vec![2, 1, 3]);
 
-    let c = vec3!(1, 1, 0);
-    let aabb2 = AABB::from_points(a, c);
-    assert!(aabb2.intersects(ray!((0.5, 0.5, -0.5) -> (0, 0, 1)), 0., Float::MAX));
-    assert!(!aabb2.intersects(ray!((1.5, 1.5, -0.5) -> (0, 0, 1)), 0., Float::MAX));
+    let idx = partition_in_place(&mut v, |&x| x < 4);
+    assert_eq!(idx, 3);
+    assert_eq!(v, vec![2, 1, 3]);
+
+    let idx = partition_in_place(&mut v, |&x| x < 1);
+    assert_eq!(idx, 0);
+    assert_eq!(v, vec![2, 1, 3]);
+
+    let mut v = vec![1, 1, 1];
+    let idx = partition_in_place(&mut v, |&x| x < 2);
+    assert_eq!(idx, 3);
+    assert_eq!(v, vec![1, 1, 1]);
 }
 
 #[test]
@@ -156,4 +289,18 @@ fn test_bvh_hit() {
     assert_eq!(bvh3.hit(r2, 0., Float::MAX), s2.hit(r2, 0., Float::MAX));
     assert_eq!(bvh3.hit(r3, 0., Float::MAX), s3.hit(r3, 0., Float::MAX));
     assert!(bvh3.hit(ray!((2, 0, 0) -> (0, 0, 1)), 0., Float::MAX).is_none());
+}
+
+#[test]
+fn test_bvh_coincident_centroids() {
+    // degenerate case where all objects fall into the same SAH bucket
+    let s = sphere((0., 0., 0.), 1., Material::None);
+    let mut objects: Vec<Box<dyn AxisAlignedBound + Send + Sync>> =
+        (0..5).map(|_| Box::new(s) as Box<dyn AxisAlignedBound + Send + Sync>).collect();
+    let bvh = Bvh::from_slice(&mut objects);
+
+    // the tree must still resolve hits correctly against the coincident spheres.
+    let r = ray!((-2, 0, 0) -> (1, 0, 0));
+    assert_eq!(bvh.hit(r, 0., Float::MAX), s.hit(r, 0., Float::MAX));
+    assert!(bvh.hit(ray!((0, 3, 0) -> (0, 1, 0)), 0., Float::MAX).is_none());
 }

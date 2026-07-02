@@ -29,7 +29,7 @@ impl Ppm {
 
 impl Display for Ppm {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        assert_eq!(self.pix.len(), self.width * self.height * 3);
+        debug_assert_eq!(self.pix.len(), self.width * self.height * 3);
         write!(f, "P3\n{} {}\n255\n", self.width, self.height)?;
         for col in self.pix.chunks(3) {
             match col {
