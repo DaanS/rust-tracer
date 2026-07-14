@@ -1,4 +1,4 @@
-use crate::{camera::Camera, color::color_rgb, config::{Color, Film, Float}, hit::{Hit, bvh::{AxisAlignedBound, Bvh}, instance::Animate, sphere::{Sphere, sphere}}, material::simple::{dielectric, lambertian, lambertian_texture, metal}, random::{random_float, random_in_range}, ray::Ray, texture::TextureRepository, vec3::{Vec3, vec3}};
+use crate::{camera::Camera, color::color_rgb, config::{Color, Film, Float}, hit::{Hit, bvh::{AxisAlignedBound, LinearBvh}, instance::Animate, sphere::{Sphere, sphere}}, material::simple::{dielectric, lambertian, lambertian_texture, metal}, random::{random_float, random_in_range}, ray::Ray, texture::TextureRepository, vec3::{Vec3, vec3}};
 
 pub struct Scene {
     pub objects: Box<dyn Hit + Send + Sync>,
@@ -70,5 +70,5 @@ pub fn random_scene(film: &Film) -> Scene {
 
     let cam = Camera::new(film, vec3!(13, 2, 3), vec3!(0, 0, 0), vec3!(0, 1, 0), 20., 10., 0.6, (0., 1.).into());
 
-    Scene { objects: Box::new(Bvh::from_slice(objects.as_mut_slice())), background_color: overcast_sky_background, cam, texture_repository: texture_repository }
+    Scene { objects: Box::new(LinearBvh::from_slice(objects.as_mut_slice())), background_color: overcast_sky_background, cam, texture_repository: texture_repository }
 }

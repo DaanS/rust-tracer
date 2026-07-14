@@ -1,5 +1,3 @@
-use std::default;
-
 use crate::{config::{Float, PI}, random::random_in_range};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
