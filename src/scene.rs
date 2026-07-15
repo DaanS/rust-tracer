@@ -1,4 +1,4 @@
-use crate::{camera::Camera, color::color_rgb, config::{Color, Film, Float}, hit::{Hit, bvh::{AxisAlignedBound, LinearBvh}, instance::Animate, sphere::{Sphere, sphere}}, material::simple::{dielectric, lambertian, lambertian_texture, metal}, random::{random_float, random_in_range}, ray::Ray, texture::TextureRepository, vec3::{Vec3, vec3}};
+use crate::{camera::Camera, color::color_rgb, config::{Color, Film, Float}, hit::{Hit, bvh::{AxisAlignedBound, LinearBvh}, instance::{Animate, Interpolation}, sphere::{Sphere, sphere}}, material::simple::{dielectric, lambertian, lambertian_texture, metal}, random::{random_float, random_in_range}, ray::Ray, texture::TextureRepository, vec3::{Vec3, vec3}};
 
 pub struct Scene {
     pub objects: Box<dyn Hit + Send + Sync>,
@@ -56,7 +56,7 @@ pub fn random_scene(film: &Film) -> Scene {
                     objects.push(Box::new(Animate {
                         offset_start: vec3(0., 0., 0.),
                         offset_end: vec3(0., random_in_range(0., 0.5), 0.),
-                        interpolation: Box::new(|t| t),
+                        interpolation: Interpolation::Linear,
                         object: Box::new(sphere(center, 0.2, lambertian(Color::random_in_range(0., 1.).into())))
                     }));
                 } else if mat_rng < 0.95 {

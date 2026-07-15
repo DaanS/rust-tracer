@@ -34,16 +34,30 @@ impl Bound for Translate {
     }
 }
 
+pub enum Interpolation {
+    Linear,
+    Custom(fn(Float) -> Float),
+}
+
+impl Interpolation {
+    pub fn apply(&self, t: Float) -> Float {
+        match self {
+            Interpolation::Linear => t,
+            Interpolation::Custom(f) => f(t),
+        }
+    }
+
+}
 pub struct Animate {
     pub offset_start: Vec3,
     pub offset_end: Vec3,
-    pub interpolation: Box<dyn Fn(Float) -> Float + Send + Sync>,
+    pub interpolation: Interpolation,
     pub object: Box<dyn AxisAlignedBound + Send + Sync>,
 }
 
 impl Hit for Animate {
     fn hit(&self, r: Ray, t_min: Float, t_max: Float) -> Option<HitRecord> {
-        let offset = self.offset_start + (self.interpolation)(r.time) * (self.offset_end - self.offset_start);
+        let offset = self.offset_start + self.interpolation.apply(r.time) * (self.offset_end - self.offset_start);
         translate_hit(r, offset, self.object.as_ref(), t_min, t_max)
     }
 }
@@ -59,7 +73,7 @@ impl Bound for Animate {
 
 #[cfg(test)]
 mod tests {
-    use crate::{config::Float, hit::{instance::{Animate, Translate}, sphere::sphere, Hit}, material::simple::lambertian, ray::ray};
+    use crate::{config::Float, hit::{Hit, instance::{Animate, Interpolation, Translate}, sphere::sphere}, material::simple::lambertian, ray::ray};
 
     #[test]
     fn test_translate() {
@@ -77,7 +91,7 @@ mod tests {
         let a = Animate {
             offset_start: vec3!(0., 0., 0.),
             offset_end: vec3!(0., 1., 0.),
-            interpolation: Box::new(|t| t),
+            interpolation: Interpolation::Linear,
             object: Box::new(s)
         };
         let s2 = sphere((0., 0.5, -1.), 0.5, lambertian((0.7, 0.3, 0.3)));

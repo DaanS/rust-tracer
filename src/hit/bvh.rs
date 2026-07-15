@@ -264,6 +264,7 @@ pub struct BvhNode {
     pub right: Option<Box<BvhNode>>,
     pub object_offset: usize,
     pub object_count: usize,
+    pub axis: usize,
 }
 
 impl BvhNode {
@@ -282,7 +283,7 @@ impl BvhNode {
                     |aabb, node| AABB::extended_to(aabb, node.center)
                 );
 
-                let bucket_count = 8; // TODO tune and consider const vs runtime
+                let bucket_count = 16;
                 let mut best_axis = center_aabb.longest_axis();
                 let mut best_split_bucket_idx = 0;
                 let mut best_cost = Float::MAX;
@@ -295,8 +296,10 @@ impl BvhNode {
                     }
                 }
 
-                let max_leaf_objects = 4; // TODO tune and consider const vs runtime
-                if (nodes.len() as Float) < best_cost && nodes.len() <= max_leaf_objects {
+                let max_leaf_objects = 1; // TODO retune if we ever stop using dynamic dispatch for objects
+                let traversal_cost = 0.5;
+                let split_cost = traversal_cost + best_cost / aabb.surface_area();
+                if (nodes.len() as Float) < split_cost && nodes.len() <= max_leaf_objects {
                     // build a leaf node
                     let object_offset = objects.len();
                     let object_count = nodes.len();
@@ -311,6 +314,7 @@ impl BvhNode {
                         right: None,
                         object_offset,
                         object_count,
+                        axis: best_axis,
                     }
                 } else {
                     // build an interior node
@@ -331,6 +335,7 @@ impl BvhNode {
                         right: Some(Box::new(BvhNode::build_from_slice(right_objects, objects))),
                         object_offset: 0,
                         object_count: 0,
+                        axis: best_axis,
                     }
                 }
             }
@@ -386,18 +391,18 @@ pub struct LinearBvh {
     pub objects: Vec<Box<dyn AxisAlignedBound + Send + Sync>>,
 }
 
-fn linearize_bvh(node: &BvhNode, nodes: &mut Vec<LinearBvhNode>) -> usize {
+fn linearize_bvh(node: &BvhNode, nodes: &mut Vec<LinearBvhNode>) -> (usize, usize) {
     if node.object_count > 0 { // leaf node
-        nodes.push(LinearBvhNode { aabb: node.aabb, offset: node.object_offset, object_count: node.object_count });
-        1
+        nodes.push(LinearBvhNode { aabb: node.aabb, offset: node.object_offset as u32, object_count: node.object_count as u32, axis: node.axis as u8 });
+        (1, 1)
     } else { // interior node
         let cur_idx = nodes.len();
-        nodes.push(LinearBvhNode { aabb: node.aabb, offset: 0, object_count: 0 });
-        let left_size = linearize_bvh(node.left.as_ref().unwrap(), nodes);
-        let right_size = linearize_bvh(node.right.as_ref().unwrap(), nodes);
-        nodes[cur_idx].offset = cur_idx + 1 + left_size;
+        nodes.push(LinearBvhNode { aabb: node.aabb, offset: 0, object_count: 0, axis: node.axis as u8 });
+        let (left_size, left_depth) = linearize_bvh(node.left.as_ref().unwrap(), nodes);
+        let (right_size, right_depth) = linearize_bvh(node.right.as_ref().unwrap(), nodes);
+        nodes[cur_idx].offset = (cur_idx + 1 + left_size) as u32;
 
-        1 + left_size + right_size
+        (1 + left_size + right_size, 1 + left_depth.max(right_depth))
     }
 }
 
@@ -414,11 +419,10 @@ impl LinearBvh {
 
         let mut nodes = Vec::with_capacity(root.count_nodes());
 
-        linearize_bvh(&root, &mut nodes);
-
-        //for (idx, node) in nodes.iter().enumerate() {
-        //    println!("node: {}, area: {}, offset: {}, object_count: {}", idx, node.aabb.surface_area(), node.offset, node.object_count);
-        //}
+        let (_size, depth) = linearize_bvh(&root, &mut nodes);
+        if depth > 64 {
+            panic!("LinearBvh depth {} exceeds maximum stack size of 64", depth);
+        }
 
         Self { nodes, objects: objects_vec }
     }
@@ -442,16 +446,23 @@ impl Hit for LinearBvh {
 
             if node.object_count > 0 { // leaf node
                 for i in 0..node.object_count {
-                    if let Some(h) = self.objects[node.offset + i].hit(r, t_min, t) {
+                    if let Some(h) = self.objects[(node.offset + i) as usize].hit(r, t_min, t) {
                         t = h.t;
                         hit = Some(h);
                     }
                 }
             } else { // interior node
-                stack[stack_ptr] = node.offset;
-                stack_ptr += 1;
-                stack[stack_ptr] = node_idx + 1;
-                stack_ptr += 1;
+                if r.direction[node.axis as usize] < 0. {
+                    stack[stack_ptr] = node_idx + 1;
+                    stack_ptr += 1;
+                    stack[stack_ptr] = node.offset as usize;
+                    stack_ptr += 1;
+                } else {
+                    stack[stack_ptr] = node.offset as usize;
+                    stack_ptr += 1;
+                    stack[stack_ptr] = node_idx + 1;
+                    stack_ptr += 1;
+                }
             }
         }
 
@@ -469,8 +480,9 @@ impl Bound for LinearBvh {
 
 pub struct LinearBvhNode {
     pub aabb: AABB,
-    pub offset: usize,
-    pub object_count: usize,
+    pub offset: u32,
+    pub object_count: u32,
+    pub axis: u8,
 }
 
 #[cfg(test)]
@@ -549,6 +561,7 @@ fn test_bvh_aggregate_hit() {
             right: None,
             object_offset: 0,
             object_count: 2,
+            axis: 0,
         },
         objects: vec![Box::new(s1), Box::new(s2)],
     };
@@ -615,6 +628,7 @@ fn test_linearize() {
             right: None,
             object_offset: 0,
             object_count: 2,
+            axis: 0,
         })),
         right: Some(Box::new(BvhNode {
             aabb: AABB::default(),
@@ -622,14 +636,17 @@ fn test_linearize() {
             right: None,
             object_offset: 2,
             object_count: 2,
+            axis: 0,
         })),
         object_offset: 0,
         object_count: 0,
+        axis: 0,
     };
 
     let mut nodes = Vec::new();
-    let size = linearize_bvh(&bvh, &mut nodes);
+    let (size, depth) = linearize_bvh(&bvh, &mut nodes);
     assert_eq!(size, 3);
+    assert_eq!(depth, 2);
     assert_eq!(nodes.len(), 3);
     assert_eq!(nodes[0].offset, 2);
     assert_eq!(nodes[0].object_count, 0);
@@ -645,9 +662,9 @@ fn test_linear_bvh_hit() {
     let s2 = sphere((4., 0., 0.), 1., Material::None);
     let bvh = LinearBvh {
         nodes: vec![
-            LinearBvhNode { aabb: AABB::enclosing(s1.bound(), s2.bound()), offset: 2, object_count: 0 },
-            LinearBvhNode { aabb: s1.bound(), offset: 0, object_count: 1 },
-            LinearBvhNode { aabb: s2.bound(), offset: 1, object_count: 1 },
+            LinearBvhNode { aabb: AABB::enclosing(s1.bound(), s2.bound()), offset: 2, object_count: 0, axis: 0 },
+            LinearBvhNode { aabb: s1.bound(), offset: 0, object_count: 1, axis: 0 },
+            LinearBvhNode { aabb: s2.bound(), offset: 1, object_count: 1, axis: 0 },
         ],
         objects: vec![Box::new(s1), Box::new(s2)],
     };
