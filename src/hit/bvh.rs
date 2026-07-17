@@ -1,6 +1,6 @@
 use std::{fmt::Debug, mem::take};
 
-use crate::{config::Float, hit::{Bound, Hit, HitRecord, aabb::AABB, sphere::Sphere}, ray::Ray, util::Interval, vec3::Point};
+use crate::{config::Float, hit::{Bound, Hit, HitRecord, aabb::AABB, sphere::Sphere, primitive::Primitive}, ray::Ray, util::Interval, vec3::Point};
 
 
 pub trait AxisAlignedBound: Hit + Bound<HitType = AABB> {}
@@ -63,7 +63,7 @@ where F: FnMut(&T) -> bool {
 
 struct BvhBuildNode {
     pub center: Point,
-    pub object: Box<dyn AxisAlignedBound + Send + Sync>,
+    pub object: Primitive,
 }
 
 fn binned_sah(build_nodes: &[BvhBuildNode], center_aabb: AABB, axis: usize, bucket_count: usize) -> (usize, Float) {
@@ -119,7 +119,7 @@ impl Bvh {
         match nodes.len() {
             0 => panic!("Cannot create BVH from an empty slice"),
             1 => panic!("It makes no sense to create a BVH from a single object"),
-            2 => { Bvh::new(take(&mut nodes[0].object), take(&mut nodes[1].object)) },
+            2 => { Bvh::new(Box::new(take(&mut nodes[0].object)), Box::new(take(&mut nodes[1].object))) },
             _ => {
                 let aabb = nodes.iter().fold(
                     AABB::default(),
@@ -161,12 +161,12 @@ impl Bvh {
                 Bvh {
                     aabb,
                     left: if left_objects.len() == 1 {
-                        take(&mut left_objects[0].object)
+                        Box::new(take(&mut left_objects[0].object))
                     } else {
                         Box::new(Bvh::build_from_slice(left_objects))
                     },
                     right: if right_objects.len() == 1 {
-                        take(&mut right_objects[0].object)
+                        Box::new(take(&mut right_objects[0].object))
                     } else {
                         Box::new(Bvh::build_from_slice(right_objects))
                     }
@@ -175,7 +175,7 @@ impl Bvh {
         }
     }
 
-    pub fn from_slice(objects: &mut [Box<dyn AxisAlignedBound + Send + Sync>]) -> Self {
+    pub fn from_slice(objects: &mut [Primitive]) -> Self {
         let mut build_nodes = objects.iter_mut().map(|obj| {
             BvhBuildNode {
                 center: obj.bound().center(),
@@ -227,12 +227,12 @@ impl Debug for Bvh {
 }
 
 pub struct BvhAggregate {
-    pub objects: Vec<Box<dyn AxisAlignedBound + Send + Sync>>,
+    pub objects: Vec<Primitive>,
     pub root: BvhNode,
 }
 
 impl BvhAggregate {
-    pub fn from_slice(objects: &mut [Box<dyn AxisAlignedBound + Send + Sync>]) -> Self {
+    pub fn from_slice(objects: &mut [Primitive]) -> Self {
         let mut build_nodes = objects.iter_mut().map(|obj| {
             BvhBuildNode {
                 center: obj.bound().center(),
@@ -268,7 +268,7 @@ pub struct BvhNode {
 }
 
 impl BvhNode {
-    fn build_from_slice(nodes: &mut [BvhBuildNode], objects: &mut Vec<Box<dyn AxisAlignedBound + Send + Sync>>) -> Self {
+    fn build_from_slice(nodes: &mut [BvhBuildNode], objects: &mut Vec<Primitive>) -> Self {
         match nodes.len() {
             0 => panic!("Cannot create BVH from an empty slice"),
             //1 => panic!("It makes no sense to create a BVH from a single object"),
@@ -342,7 +342,7 @@ impl BvhNode {
         }
     }
 
-    fn hit(&self, r: Ray, t_min: Float, t_max: Float, objects: &[Box<dyn AxisAlignedBound + Send + Sync>]) -> Option<HitRecord> {
+    fn hit(&self, r: Ray, t_min: Float, t_max: Float, objects: &[Primitive]) -> Option<HitRecord> {
         if !self.aabb.intersects(r, t_min, t_max) {
             return None;
         }
@@ -388,7 +388,7 @@ impl BvhNode {
 
 pub struct LinearBvh {
     pub nodes: Vec<LinearBvhNode>,
-    pub objects: Vec<Box<dyn AxisAlignedBound + Send + Sync>>,
+    pub objects: Vec<Primitive>,
 }
 
 fn linearize_bvh(node: &BvhNode, nodes: &mut Vec<LinearBvhNode>) -> (usize, usize) {
@@ -407,7 +407,7 @@ fn linearize_bvh(node: &BvhNode, nodes: &mut Vec<LinearBvhNode>) -> (usize, usiz
 }
 
 impl LinearBvh {
-    pub fn from_slice(objects: &mut [Box<dyn AxisAlignedBound + Send + Sync>]) -> Self {
+    pub fn from_slice(objects: &mut [Primitive]) -> Self {
         let mut build_nodes = objects.iter_mut().map(|obj| {
             BvhBuildNode {
                 center: obj.bound().center(),
@@ -522,8 +522,8 @@ fn test_bvh_hit() {
     let s2 = sphere((4., 0., 0.), 1., Material::None);
     let bvh = Bvh {
         aabb: AABB::enclosing(s1.bound(), s2.bound()),
-        left: Box::new(s1),
-        right: Box::new(s2),
+        left: Box::new(Primitive::Sphere(s1)),
+        right: Box::new(Primitive::Sphere(s2)),
     };
 
     let r1 = ray!((-2, 0, 0) -> (1, 0, 0));
@@ -539,11 +539,11 @@ fn test_bvh_hit() {
     let r6 = ray!((0, 0, 0) -> (1, 0, 0));
     assert_eq!(bvh.hit(r6, 0., Float::MAX), s1.hit(r6, 0., Float::MAX));
 
-    let bvh2 = Bvh::from_slice(&mut [Box::new(s1), Box::new(s2)]);
+    let bvh2 = Bvh::from_slice(&mut [Primitive::Sphere(s1), Primitive::Sphere(s2)]);
     assert_eq!(bvh.aabb, bvh2.aabb);
 
     let s3 = sphere((2., 2., 0.), 1., Material::None);
-    let bvh3 = Bvh::from_slice(&mut [Box::new(s1), Box::new(s2), Box::new(s3)]);
+    let bvh3 = Bvh::from_slice(&mut [Primitive::Sphere(s1), Primitive::Sphere(s2), Primitive::Sphere(s3)]);
     assert_eq!(bvh3.hit(r1, 0., Float::MAX), s1.hit(r1, 0., Float::MAX));
     assert_eq!(bvh3.hit(r2, 0., Float::MAX), s2.hit(r2, 0., Float::MAX));
     assert_eq!(bvh3.hit(r3, 0., Float::MAX), s3.hit(r3, 0., Float::MAX));
@@ -563,7 +563,7 @@ fn test_bvh_aggregate_hit() {
             object_count: 2,
             axis: 0,
         },
-        objects: vec![Box::new(s1), Box::new(s2)],
+        objects: vec![Primitive::Sphere(s1), Primitive::Sphere(s2)],
     };
 
     let r1 = ray!((-2, 0, 0) -> (1, 0, 0));
@@ -579,11 +579,11 @@ fn test_bvh_aggregate_hit() {
     let r6 = ray!((0, 0, 0) -> (1, 0, 0));
     assert_eq!(bvh.hit(r6, 0., Float::MAX), s1.hit(r6, 0., Float::MAX));
 
-    let bvh2 = BvhAggregate::from_slice(&mut [Box::new(s1), Box::new(s2)]);
+    let bvh2 = BvhAggregate::from_slice(&mut [Primitive::Sphere(s1), Primitive::Sphere(s2)]);
     assert_eq!(bvh.bound(), bvh2.bound());
 
     let s3 = sphere((2., 2., 0.), 1., Material::None);
-    let bvh3 = BvhAggregate::from_slice(&mut [Box::new(s1), Box::new(s2), Box::new(s3)]);
+    let bvh3 = BvhAggregate::from_slice(&mut [Primitive::Sphere(s1), Primitive::Sphere(s2), Primitive::Sphere(s3)]);
     assert_eq!(bvh3.hit(r1, 0., Float::MAX), s1.hit(r1, 0., Float::MAX));
     assert_eq!(bvh3.hit(r2, 0., Float::MAX), s2.hit(r2, 0., Float::MAX));
     assert_eq!(bvh3.hit(r3, 0., Float::MAX), s3.hit(r3, 0., Float::MAX));
@@ -594,8 +594,8 @@ fn test_bvh_aggregate_hit() {
 fn test_bvh_coincident_centroids() {
     // degenerate case where all objects fall into the same SAH bucket
     let s = sphere((0., 0., 0.), 1., Material::None);
-    let mut objects: Vec<Box<dyn AxisAlignedBound + Send + Sync>> =
-        (0..5).map(|_| Box::new(s) as Box<dyn AxisAlignedBound + Send + Sync>).collect();
+    let mut objects: Vec<Primitive> =
+        (0..5).map(|_| Primitive::Sphere(s)).collect();
     let bvh = Bvh::from_slice(&mut objects);
 
     // the tree must still resolve hits correctly against the coincident spheres.
@@ -608,8 +608,8 @@ fn test_bvh_coincident_centroids() {
 fn test_bvh_aggregate_coincident_centroids() {
     // degenerate case where all objects fall into the same SAH bucket
     let s = sphere((0., 0., 0.), 1., Material::None);
-    let mut objects: Vec<Box<dyn AxisAlignedBound + Send + Sync>> =
-        (0..5).map(|_| Box::new(s) as Box<dyn AxisAlignedBound + Send + Sync>).collect();
+    let mut objects: Vec<Primitive> =
+        (0..5).map(|_| Primitive::Sphere(s)).collect();
     let bvh = BvhAggregate::from_slice(&mut objects);
 
     // the tree must still resolve hits correctly against the coincident spheres.
@@ -666,7 +666,7 @@ fn test_linear_bvh_hit() {
             LinearBvhNode { aabb: s1.bound(), offset: 0, object_count: 1, axis: 0 },
             LinearBvhNode { aabb: s2.bound(), offset: 1, object_count: 1, axis: 0 },
         ],
-        objects: vec![Box::new(s1), Box::new(s2)],
+        objects: vec![Primitive::Sphere(s1), Primitive::Sphere(s2)],
     };
 
     let r1 = ray!((-2, 0, 0) -> (1, 0, 0));
@@ -682,11 +682,11 @@ fn test_linear_bvh_hit() {
     let r6 = ray!((0, 0, 0) -> (1, 0, 0));
     assert_eq!(bvh.hit(r6, 0., Float::MAX), s1.hit(r6, 0., Float::MAX));
 
-    let bvh2 = LinearBvh::from_slice(&mut [Box::new(s1), Box::new(s2)]);
+    let bvh2 = LinearBvh::from_slice(&mut [Primitive::Sphere(s1), Primitive::Sphere(s2)]);
     assert_eq!(bvh.bound(), bvh2.bound());
 
     let s3 = sphere((2., 2., 0.), 1., Material::None);
-    let bvh3 = LinearBvh::from_slice(&mut [Box::new(s1), Box::new(s2), Box::new(s3)]);
+    let bvh3 = LinearBvh::from_slice(&mut [Primitive::Sphere(s1), Primitive::Sphere(s2), Primitive::Sphere(s3)]);
     assert_eq!(bvh3.hit(r1, 0., Float::MAX), s1.hit(r1, 0., Float::MAX));
     assert_eq!(bvh3.hit(r2, 0., Float::MAX), s2.hit(r2, 0., Float::MAX));
     assert_eq!(bvh3.hit(r3, 0., Float::MAX), s3.hit(r3, 0., Float::MAX));

@@ -5,6 +5,7 @@ pub mod quad;
 mod aabb;
 pub mod bvh;
 pub mod instance;
+pub mod primitive;
 
 #[derive(PartialEq, Debug)]
 pub struct HitRecord {

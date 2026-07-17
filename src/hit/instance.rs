@@ -1,13 +1,13 @@
-use crate::{config::Float, hit::{bvh::AxisAlignedBound, aabb::AABB, Bound, Hit, HitRecord}, ray::Ray, vec3::Vec3};
+use crate::{config::Float, hit::{Bound, Hit, HitRecord, aabb::AABB, primitive::Primitive}, ray::Ray, vec3::Vec3};
 
 #[inline(always)]
-fn translate_hit(r: Ray, offset: Vec3, object: &dyn Hit, t_min: Float, t_max: Float) -> Option<HitRecord> {
+fn translate_hit(r: Ray, offset: Vec3, object: &Primitive, t_min: Float, t_max: Float) -> Option<HitRecord> {
     let moved_ray = Ray { origin: r.origin - offset, direction: r.direction, inv_direction: r.inv_direction, time: r.time };
     object.hit(moved_ray, t_min, t_max).and_then(|mut hit| { hit.pos += offset; Some(hit)})
 }
 
 #[inline(always)]
-fn translate_bound(offset: Vec3, object: &dyn Bound<HitType=AABB>) -> AABB {
+fn translate_bound(offset: Vec3, object: &Primitive) -> AABB {
     let b = object.bound();
     AABB {
         x: (b.x.min + offset.x, b.x.max + offset.x).into(),
@@ -18,7 +18,7 @@ fn translate_bound(offset: Vec3, object: &dyn Bound<HitType=AABB>) -> AABB {
 
 pub struct Translate {
     pub offset: Vec3,
-    pub object: Box<dyn AxisAlignedBound + Send + Sync>,
+    pub object: Box<Primitive>,
 }
 
 impl Hit for Translate {
@@ -52,7 +52,7 @@ pub struct Animate {
     pub offset_start: Vec3,
     pub offset_end: Vec3,
     pub interpolation: Interpolation,
-    pub object: Box<dyn AxisAlignedBound + Send + Sync>,
+    pub object: Box<Primitive>,
 }
 
 impl Hit for Animate {
@@ -73,12 +73,12 @@ impl Bound for Animate {
 
 #[cfg(test)]
 mod tests {
-    use crate::{config::Float, hit::{Hit, instance::{Animate, Interpolation, Translate}, sphere::sphere}, material::simple::lambertian, ray::ray};
+    use crate::{config::Float, hit::{Hit, instance::{Animate, Interpolation, Translate}, primitive::Primitive, sphere::sphere}, material::simple::lambertian, ray::ray};
 
     #[test]
     fn test_translate() {
         let s = sphere((0., 0., -1.), 0.5, lambertian((0.7, 0.3, 0.3)));
-        let t = Translate { offset: vec3!(0., 1., 0.), object: Box::new(s) };
+        let t = Translate { offset: vec3!(0., 1., 0.), object: Box::new(Primitive::Sphere(s)) };
         let s2 = sphere((0., 1., -1.), 0.5, lambertian((0.7, 0.3, 0.3)));
 
         let r = ray!((0, 1, 0) -> (0, 0, -1));
@@ -92,7 +92,7 @@ mod tests {
             offset_start: vec3!(0., 0., 0.),
             offset_end: vec3!(0., 1., 0.),
             interpolation: Interpolation::Linear,
-            object: Box::new(s)
+            object: Box::new(Primitive::Sphere(s))
         };
         let s2 = sphere((0., 0.5, -1.), 0.5, lambertian((0.7, 0.3, 0.3)));
         let s3 = sphere((0., 1., -1.), 0.5, lambertian((0.7, 0.3, 0.3)));

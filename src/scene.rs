@@ -1,4 +1,4 @@
-use crate::{camera::Camera, color::color_rgb, config::{Color, Film, Float}, hit::{Hit, bvh::{AxisAlignedBound, LinearBvh}, instance::{Animate, Interpolation}, sphere::{Sphere, sphere}}, material::simple::{dielectric, lambertian, lambertian_texture, metal}, random::{random_float, random_in_range}, ray::Ray, texture::TextureRepository, vec3::{Vec3, vec3}};
+use crate::{camera::Camera, color::color_rgb, config::{Color, Film, Float}, hit::{Hit, bvh::LinearBvh, instance::{Animate, Interpolation}, primitive::{Primitive, sphere_primitive}, sphere::{Sphere, sphere}}, material::simple::{dielectric, lambertian, lambertian_texture, metal}, random::{random_float, random_in_range}, ray::Ray, texture::TextureRepository, vec3::{Vec3, vec3}};
 
 pub struct Scene {
     pub objects: Box<dyn Hit + Send + Sync>,
@@ -38,12 +38,12 @@ pub fn random_scene(film: &Film) -> Scene {
 
     let mut texture_repository = TextureRepository::new();
 
-    let ground_sphere = Box::new(sphere((0., -1000., 0.), 1000., lambertian((1., 1., 0.))));
-    let glass_sphere = Box::new(sphere((0., 1., 0.), 1., dielectric(1.5)));
-    let metal_sphere = Box::new(sphere((4., 1., 0.), 1., metal((0.7, 0.6, 0.5), 0.)));
+    let ground_sphere = sphere_primitive((0., -1000., 0.), 1000., lambertian((1., 1., 0.)));
+    let glass_sphere = sphere_primitive((0., 1., 0.), 1., dielectric(1.5));
+    let metal_sphere = sphere_primitive((4., 1., 0.), 1., metal((0.7, 0.6, 0.5), 0.));
     //let lamb_sphere = Box::new(sphere((-4., 1., 0.), 1., lambertian((0.7, 0.3, 0.3))));
-    let lamb_sphere = Box::new(sphere((-4., 1., 0.), 1., lambertian_texture(texture_repository.load_texture("res/earthmap.jpg"))));
-    let mut objects: Vec<Box<dyn AxisAlignedBound + Send + Sync>> = vec![ground_sphere, glass_sphere, metal_sphere, lamb_sphere];
+    let lamb_sphere = sphere_primitive((-4., 1., 0.), 1., lambertian_texture(texture_repository.load_texture("res/earthmap.jpg")));
+    let mut objects: Vec<Primitive> = vec![ground_sphere, glass_sphere, metal_sphere, lamb_sphere];
 
     for a in -11..11 {
         for b in -11..11 {
@@ -53,16 +53,16 @@ pub fn random_scene(film: &Film) -> Scene {
                 let mat_rng = random_float();
                 // FIXME .into() after Color::random_in_range
                 if mat_rng < 0.8 {
-                    objects.push(Box::new(Animate {
+                    objects.push(Primitive::Animate(Animate {
                         offset_start: vec3(0., 0., 0.),
                         offset_end: vec3(0., random_in_range(0., 0.5), 0.),
                         interpolation: Interpolation::Linear,
-                        object: Box::new(sphere(center, 0.2, lambertian(Color::random_in_range(0., 1.).into())))
+                        object: Box::new(sphere_primitive(center, 0.2, lambertian(Color::random_in_range(0., 1.).into())))
                     }));
                 } else if mat_rng < 0.95 {
-                    objects.push(Box::new(sphere(center, 0.2, metal(Color::random_in_range(0.5, 1.0).into(), random_in_range(0., 0.2)))));
+                    objects.push(sphere_primitive(center, 0.2, metal(Color::random_in_range(0.5, 1.0).into(), random_in_range(0., 0.2))));
                 } else {
-                    objects.push(Box::new(sphere(center, 0.2, dielectric(random_in_range(1.4, 1.6)))));
+                    objects.push(sphere_primitive(center, 0.2, dielectric(random_in_range(1.4, 1.6))));
                 }
             }
         }
