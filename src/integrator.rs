@@ -27,7 +27,7 @@ impl RayEvaluator for SimpleRayEvaluator {
                         attenuation *= scatter_record.attenuation;
 
                         if bounce >= 3 {
-                            let survival = attenuation.r.max(attenuation.g).max(attenuation.b).min(0.95);
+                            let survival = if attenuation.max_component() > 0.95 { 0.95 } else { attenuation.max_component() };
                             if random_float() > survival {
                                 return color_rgb(0., 0., 0.);
                             }
@@ -271,7 +271,7 @@ impl<Sampler: PixelSample, Evaluator: RayEvaluator, const TILE_WIDTH: usize, con
                     sample_count += 1;
                     let (s, t) = sampler.pixel_sample((topleft_x + x, topleft_y + y));
                     let r = scene.cam.ray((s, t));
-                    local_film.add_sample((x, y), evaluator.li(scene, r, 64));
+                    local_film.add_sample((x, y), evaluator.li(scene, r, 64)); // TODO make max bounces a parameter
                 }
             }
         }

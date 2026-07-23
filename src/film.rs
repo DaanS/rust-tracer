@@ -82,8 +82,7 @@ impl SampleCollector {
     }
 
     pub fn max_variance(&self) -> Float {
-        let v = self.variance();
-        v.r.max(v.g).max(v.b)
+        self.variance().max_component()
     }
 }
 

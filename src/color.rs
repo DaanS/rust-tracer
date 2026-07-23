@@ -27,6 +27,17 @@ impl ColorRgb {
     pub fn grayscale(v: Float) -> Self {
         color_rgb(v, v, v)
     }
+
+    #[inline(always)]
+    pub fn max_component(&self) -> Float {
+        if self.r > self.g && self.r > self.b {
+            self.r
+        } else if self.g > self.b {
+            self.g
+        } else {
+            self.b
+        }
+    }
 }
 
 impl From<(Float, Float, Float)> for ColorRgb {

@@ -29,7 +29,7 @@ use crate::{film::SampleCollector, png::Png, ppm::Ppm};
 
 fn variance_stats(film: &Film) {
     let mut vals: Vec<Float> = film.pix.iter().map(|sc| sc.avg_variance().r).collect();
-    vals.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    vals.sort_by(|a, b| a.total_cmp(b));
 
     println!();
     println!(" === variance stats === ");

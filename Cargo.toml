@@ -20,6 +20,11 @@ bench = []
 name = "main"
 path = "src/main.rs"
 
+[profile.optimize]
+inherits = "release"
+codegen-units = 1
+lto = "fat"
+
 [profile.rel-deb]
 inherits = "release"
 debug = true
