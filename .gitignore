@@ -2,6 +2,7 @@
 /out
 Cargo.lock
 *.log
-
 flamegraph.svg
+
+/venv
 .github/**

@@ -26,7 +26,7 @@ impl RayEvaluator for SimpleRayEvaluator {
                     Some(scatter_record) => {
                         attenuation *= scatter_record.attenuation;
 
-                        if bounce >= 3 {
+                        if bounce >= 3 { // TODO should we parametrize minimum bounces?
                             let survival = if attenuation.max_component() > 0.95 { 0.95 } else { attenuation.max_component() };
                             if random_float() > survival {
                                 return color_rgb(0., 0., 0.);
